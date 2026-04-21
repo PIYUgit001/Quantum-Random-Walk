@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Quantum Random Walk</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* ── Reset ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:         #020408;
+  --surface:    #080d14;
+  --surface2:   #0c1420;
+  --border:     #112030;
+  --border2:    #1a3050;
+  --green:      #00ff88;
+  --green-dim:  #004422;
+  --amber:      #ffaa00;
+  --amber-dim:  #442a00;
+  --blue:       #4488ff;
+  --red:        #ff4466;
+  --text:       #ccd6e0;
+  --muted:      #3a5068;
+  --glow-green: 0 0 24px rgba(0,255,136,0.35), 0 0 80px rgba(0,255,136,0.1);
+  --glow-amber: 0 0 24px rgba(255,170,0,0.35), 0 0 80px rgba(255,170,0,0.1);
+  --glow-blue:  0 0 16px rgba(68,136,255,0.3);
+}
+
+html, body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Space Mono', monospace;
+  overflow-x: hidden;
+}
+
+/* ── Scanline overlay ── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 3px,
+    rgba(0,255,136,0.012) 3px,
+    rgba(0,255,136,0.012) 4px
+  );
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* ── Grid background ── */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(0,255,136,0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,255,136,0.025) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Layout ── */
+.wrapper {
+  position: relative;
+  z-index: 1;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 5rem;
+}
+
+/* ── Header ── */
+header {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2rem;
+  align-items: center;
+  margin-bottom: 3rem;
+  animation: fadeIn 0.8s ease both;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--border);
+}
+.header-icon {
+  width: 64px; height: 64px;
+  position: relative;
+  flex-shrink: 0;
+}
+.header-icon svg { width: 100%; height: 100%; }
+.header-text h1 {
+  font-family: 'Syne', sans-serif;
+  font-size: clamp(1.6rem, 4vw, 2.6rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+  line-height: 1.1;
+}
+.header-text h1 span { color: var(--green); }
+.header-text p {
+  margin-top: 0.5rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.status-dot {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  margin-top: 0.6rem; font-size: 0.68rem; color: var(--muted);
+}
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.dot.online { background: var(--green); box-shadow: var(--glow-green); animation: blink 2s ease infinite; }
+
+/* ── Controls Bar ── */
+.controls {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.4rem 1.8rem;
+  margin-bottom: 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.8rem;
+  align-items: flex-end;
+  animation: fadeIn 0.7s 0.15s ease both;
+}
+.ctrl-group {
+  display: flex; flex-direction: column; gap: 0.5rem; flex: 1; min-width: 130px;
+}
+.ctrl-group label {
+  font-size: 0.62rem; color: var(--green); letter-spacing: 0.18em; text-transform: uppercase;
+}
+.ctrl-row { display: flex; align-items: center; gap: 0.7rem; }
+.ctrl-val {
+  font-size: 0.9rem; color: #fff; font-weight: 700; min-width: 2.5em;
+  font-family: 'Syne', sans-serif;
+}
+input[type="range"] {
+  -webkit-appearance: none; width: 100%; height: 3px; border-radius: 2px;
+  background: var(--border2); outline: none; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--green); box-shadow: var(--glow-green); cursor: pointer;
+  transition: transform 0.15s;
+}
+input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.4); }
+
+/* ── Noise slider (red tint) ── */
+.ctrl-group.noise input[type="range"]::-webkit-slider-thumb { background: var(--red); box-shadow: 0 0 12px rgba(255,68,102,0.5); }
+.ctrl-group.noise label { color: var(--red); }
+.ctrl-group.noise .ctrl-val { color: var(--red); }
+
+/* ── Buttons ── */
+.btn {
+  font-family: 'Syne', sans-serif;
+  font-size: 0.8rem; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 0.8rem 1.8rem;
+  border-radius: 6px; cursor: pointer;
+  position: relative; overflow: hidden;
+  transition: box-shadow 0.25s, color 0.25s;
+  white-space: nowrap;
+}
+.btn-primary {
+  background: transparent; border: 1.5px solid var(--green); color: var(--green);
+}
+.btn-primary::before {
+  content: ''; position: absolute; inset: 0;
+  background: var(--green); transform: scaleX(0);
+  transform-origin: left; transition: transform 0.25s ease; z-index: -1;
+}
+.btn-primary:hover { color: var(--bg); box-shadow: var(--glow-green); }
+.btn-primary:hover::before { transform: scaleX(1); }
+.btn-primary:disabled { opacity: 0.35; cursor: not-allowed; }
+.btn-primary:disabled:hover { color: var(--green); box-shadow: none; }
+.btn-primary:disabled:hover::before { transform: scaleX(0); }
+
+.btn-secondary {
+  background: transparent; border: 1.5px solid var(--border2); color: var(--muted);
+  font-size: 0.72rem; padding: 0.6rem 1.2rem;
+}
+.btn-secondary:hover { border-color: var(--blue); color: var(--blue); }
+
+/* ── Section headings ── */
+.sec-head {
+  font-family: 'Syne', sans-serif; font-size: 0.65rem; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  margin-bottom: 1.2rem;
+  display: flex; align-items: center; gap: 0.8rem;
+}
+.sec-head .sh-line { flex: 1; height: 1px; background: var(--border); }
+.sec-head .sh-tag {
+  padding: 0.25rem 0.6rem; border-radius: 3px; font-size: 0.55rem;
+  letter-spacing: 0.15em;
+}
+.sh-tag.q { background: var(--green-dim); color: var(--green); border: 1px solid var(--green-dim); }
+.sh-tag.c { background: var(--amber-dim); color: var(--amber); border: 1px solid var(--amber-dim); }
+
+/* ── Race Section ── */
+.race-section { margin-bottom: 2rem; animation: fadeIn 0.7s 0.25s ease both; }
+
+.race-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem;
+}
+@media(max-width:640px) { .race-grid { grid-template-columns: 1fr; } }
+
+.race-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 1.4rem; position: relative; overflow: hidden;
+}
+.race-card.quantum { border-color: rgba(0,255,136,0.2); }
+.race-card.classical { border-color: rgba(255,170,0,0.2); }
+.race-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 2px;
+}
+.race-card.quantum::before { background: linear-gradient(90deg, transparent, var(--green), transparent); }
+.race-card.classical::before { background: linear-gradient(90deg, transparent, var(--amber), transparent); }
+
+.race-card-title {
+  font-family: 'Syne', sans-serif; font-size: 0.68rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase; margin-bottom: 1rem;
+}
+.race-card.quantum .race-card-title { color: var(--green); }
+.race-card.classical .race-card-title { color: var(--amber); }
+
+.dist-bars {
+  display: flex; align-items: flex-end; gap: 2px;
+  height: 100px; position: relative;
+}
+.dist-bar {
+  flex: 1; border-radius: 2px 2px 0 0; min-height: 2px;
+  transition: height 0.6s cubic-bezier(0.34,1.1,0.64,1);
+  position: relative;
+}
+.dist-bar.q-bar { background: linear-gradient(to top, rgba(0,255,136,0.9), rgba(0,255,136,0.3)); }
+.dist-bar.c-bar { background: linear-gradient(to top, rgba(255,170,0,0.9), rgba(255,170,0,0.3)); }
+.dist-baseline {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  height: 1px; background: var(--border2);
+}
+.race-stats {
+  display: flex; gap: 1.2rem; margin-top: 1rem; flex-wrap: wrap;
+}
+.rs-item .rs-label { font-size: 0.58rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; }
+.rs-item .rs-val { font-family: 'Syne', sans-serif; font-size: 1rem; font-weight: 700; color: #fff; }
+.race-card.quantum .rs-item .rs-val { color: var(--green); }
+.race-card.classical .rs-item .rs-val { color: var(--amber); }
+
+/* ── Spread Ratio Banner ── */
+.ratio-banner {
+  background: var(--surface2); border: 1px solid var(--border2);
+  border-radius: 10px; padding: 1rem 1.5rem;
+  display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap;
+  margin-top: 1.2rem; margin-bottom: 2rem;
+}
+.ratio-big {
+  font-family: 'Syne', sans-serif; font-size: 2.2rem; font-weight: 800;
+  color: var(--green); line-height: 1;
+}
+.ratio-label { font-size: 0.72rem; color: var(--muted); }
+.ratio-label strong { color: var(--text); display: block; font-size: 0.85rem; margin-bottom: 0.2rem; }
+.ratio-note { margin-top: 0.35rem; color: var(--muted); font-size: 0.68rem; line-height: 1.5; }
+
+/* ── Main Comparison Chart ── */
+.chart-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.chart-panel h3 {
+  font-family: 'Syne', sans-serif; font-size: 0.65rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
+  margin-bottom: 1rem;
+}
+.chart-panel canvas { max-height: 240px; }
+
+/* ── Decoherence Panel ── */
+.deco-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.deco-panel h3 {
+  font-family: 'Syne', sans-serif; font-size: 0.65rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase; color: var(--red);
+  margin-bottom: 0.5rem;
+}
+.deco-panel p { font-size: 0.72rem; color: var(--muted); margin-bottom: 1rem; line-height: 1.6; }
+.deco-selector {
+  display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem;
+}
+.deco-chip {
+  padding: 0.35rem 0.8rem; border-radius: 4px; font-size: 0.65rem;
+  border: 1px solid var(--border2); background: transparent;
+  color: var(--muted); cursor: pointer; font-family: 'Space Mono', monospace;
+  transition: all 0.2s;
+}
+.deco-chip:hover { border-color: var(--red); color: var(--red); }
+.deco-chip.active { background: rgba(255,68,102,0.12); border-color: var(--red); color: var(--red); }
+.deco-panel canvas { max-height: 200px; }
+
+/* ── 2-D Heatmap ── */
+.heatmap-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.heatmap-panel h3 {
+  font-family: 'Syne', sans-serif; font-size: 0.65rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase; color: var(--blue);
+  margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between;
+}
+.heatmap-canvas-wrap {
+  display: flex; justify-content: center;
+}
+#heatmap-canvas { border-radius: 8px; border: 1px solid var(--border2); }
+
+/* ── Spread vs Steps Chart ── */
+.spread-panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.spread-panel h3 {
+  font-family: 'Syne', sans-serif; font-size: 0.65rem; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
+  margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between;
+}
+.spread-panel canvas { max-height: 200px; }
+
+/* ── Info Callout boxes ── */
+.callout-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem; margin-bottom: 1.5rem;
+}
+.callout {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 1.1rem 1.3rem;
+}
+.callout-icon { font-size: 1.4rem; margin-bottom: 0.5rem; }
+.callout h4 {
+  font-family: 'Syne', sans-serif; font-size: 0.7rem; font-weight: 700;
+  color: #fff; margin-bottom: 0.4rem; letter-spacing: 0.05em;
+}
+.callout p { font-size: 0.68rem; color: var(--muted); line-height: 1.7; }
+
+/* ── Log ── */
+.log-panel {
+  background: #020a04; border: 1px solid #0a2010;
+  border-radius: 10px; padding: 1rem 1.3rem;
+  font-size: 0.7rem; line-height: 2; max-height: 130px;
+  overflow-y: auto; scrollbar-width: thin; scrollbar-color: #0a2010 transparent;
+}
+.ll { color: #00cc66; }
+.ll.dim { color: var(--muted); }
+.ll .ts { color: var(--muted); }
+.ll .k { color: var(--green); font-weight: 700; }
+.ll .v { color: #88ffcc; }
+
+/* ── Loading overlay ── */
+.loading {
+  display: none; position: fixed; inset: 0;
+  background: rgba(2,4,8,0.88); z-index: 1000;
+  flex-direction: column; align-items: center; justify-content: center;
+  gap: 1.5rem; backdrop-filter: blur(6px);
+}
+.loading.active { display: flex; }
+.wave-loader {
+  display: flex; gap: 5px; align-items: flex-end; height: 40px;
+}
+.wbar {
+  width: 6px; border-radius: 3px;
+  background: var(--green); box-shadow: var(--glow-green);
+  animation: waveAnim 0.9s ease-in-out infinite;
+}
+.wbar:nth-child(2) { animation-delay: 0.12s; }
+.wbar:nth-child(3) { animation-delay: 0.24s; }
+.wbar:nth-child(4) { animation-delay: 0.36s; }
+.wbar:nth-child(5) { animation-delay: 0.48s; }
+.loading-text {
+  font-family: 'Syne', sans-serif; font-size: 0.75rem; font-weight: 700;
+  letter-spacing: 0.2em; color: var(--green); text-transform: uppercase;
+}
+
+/* ── Toast ── */
+.toast {
+  position: fixed; bottom: 2rem; left: 50%;
+  transform: translateX(-50%) translateY(80px);
+  background: #140508; border: 1px solid #7f1d1d;
+  color: #fca5a5; border-radius: 6px; padding: 0.7rem 1.4rem;
+  font-size: 0.75rem; transition: transform 0.35s ease; z-index: 2000;
+}
+.toast.show { transform: translateX(-50%) translateY(0); }
+
+/* ── Keyframes ── */
+@keyframes fadeIn {
+  from { opacity:0; transform: translateY(16px); }
+  to   { opacity:1; transform: translateY(0); }
+}
+@keyframes blink {
+  0%,100% { opacity:1; } 50% { opacity:0.3; }
+}
+@keyframes waveAnim {
+  0%,100% { height: 8px; } 50% { height: 38px; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div class="loading" id="loading">
+  <div class="wave-loader">
+    <div class="wbar"></div><div class="wbar"></div><div class="wbar"></div>
+    <div class="wbar"></div><div class="wbar"></div>
+  </div>
+  <div class="loading-text" id="loading-text">Simulating quantum walk…</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="wrapper">
+
+  <!-- Header -->
+  <header>
+    <div class="header-icon">
+      <svg viewBox="0 0 64 64" fill="none">
+        <!-- Walker path: quantum bimodal peaks visual -->
+        <circle cx="32" cy="32" r="30" stroke="#112030" stroke-width="1"/>
+        <path d="M 4 40 Q 10 40 14 38 Q 18 36 18 32 Q 18 28 22 26 Q 26 24 28 20 Q 30 16 32 14"
+              stroke="#00ff88" stroke-width="1.5" fill="none" opacity="0.5"/>
+        <path d="M 60 40 Q 54 40 50 38 Q 46 36 46 32 Q 46 28 42 26 Q 38 24 36 20 Q 34 16 32 14"
+              stroke="#00ff88" stroke-width="1.5" fill="none" opacity="0.5"/>
+        <circle cx="32" cy="14" r="3" fill="#00ff88" opacity="0.9">
+          <animate attributeName="r" values="3;5;3" dur="2s" repeatCount="indefinite"/>
+          <animate attributeName="opacity" values="0.9;0.4;0.9" dur="2s" repeatCount="indefinite"/>
+        </circle>
+        <circle cx="14" cy="42" r="4" fill="#00ff88" opacity="0.7"/>
+        <circle cx="50" cy="42" r="4" fill="#00ff88" opacity="0.7"/>
+        <!-- Classical bell curve -->
+        <path d="M 8 50 Q 20 50 28 42 Q 32 38 32 42 Q 32 46 36 42 Q 44 50 56 50"
+              stroke="#ffaa00" stroke-width="1.2" fill="none" opacity="0.45" stroke-dasharray="3 2"/>
+      </svg>
+    </div>
+    <div class="header-text">
+      <h1>Quantum <span>Random Walk</span></h1>
+      <p>Discrete-time quantum walk · Hadamard coin · Qiskit simulation</p>
+      <div class="status-dot">
+        <div class="dot" id="status-dot"></div>
+        <span id="status-label">connecting to backend…</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Controls -->
+  <div class="controls">
+    <div class="ctrl-group">
+      <label>Steps</label>
+      <div class="ctrl-row">
+        <input type="range" id="steps-slider" min="2" max="20" value="10"
+          oninput="document.getElementById('steps-val').textContent=this.value"/>
+        <span class="ctrl-val" id="steps-val">10</span>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <label>Shots</label>
+      <div class="ctrl-row">
+        <input type="range" id="shots-slider" min="512" max="4096" step="512" value="2048"
+          oninput="document.getElementById('shots-val').textContent=this.value"/>
+        <span class="ctrl-val" id="shots-val">2048</span>
+      </div>
+    </div>
+    <div class="ctrl-group noise">
+      <label>Decoherence Noise</label>
+      <div class="ctrl-row">
+        <input type="range" id="noise-slider" min="0" max="0.15" step="0.01" value="0"
+          oninput="document.getElementById('noise-val').textContent=parseFloat(this.value).toFixed(2)"/>
+        <span class="ctrl-val" id="noise-val">0.00</span>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="run-btn" onclick="runWalk()">▶ Run Walk</button>
+  </div>
+
+  <!-- Race Section -->
+  <div class="race-section" id="race-section">
+    <div class="sec-head">
+      <div class="sh-line"></div>
+      Quantum vs Classical Distribution Race
+      <div class="sh-line"></div>
+    </div>
+    <div class="race-grid">
+      <div class="race-card quantum">
+        <div class="race-card-title">⚛ Quantum Walker</div>
+        <div class="dist-bars" id="q-bars">
+          <div class="dist-baseline"></div>
+          <div class="empty-bars" style="color:var(--muted);font-size:0.7rem;width:100%;text-align:center;padding-top:2rem;">
+            Run walk to see distribution
+          </div>
+        </div>
+        <div class="race-stats" id="q-stats"></div>
+      </div>
+      <div class="race-card classical">
+        <div class="race-card-title">⚙ Classical Walker</div>
+        <div class="dist-bars" id="c-bars">
+          <div class="dist-baseline"></div>
+          <div class="empty-bars" style="color:var(--muted);font-size:0.7rem;width:100%;text-align:center;padding-top:2rem;">
+            Run walk to see distribution
+          </div>
+        </div>
+        <div class="race-stats" id="c-stats"></div>
+      </div>
+    </div>
+
+    <!-- Spread ratio banner -->
+    <div class="ratio-banner" id="ratio-banner" style="display:none;">
+      <div>
+        <div class="ratio-big" id="ratio-val">—</div>
+        <div style="font-size:0.6rem;color:var(--muted);letter-spacing:0.1em;text-transform:uppercase;margin-top:0.2rem;">Spread Ratio</div>
+      </div>
+      <div class="ratio-label">
+        <strong>Quantum walks <span id="ratio-times">—</span>× faster than classical</strong>
+        Quantum spread grows as O(N) while classical grows as O(√N).
+        After <span id="ratio-steps">—</span> steps, the quantum distribution is significantly wider.
+        <div class="ratio-note" id="ratio-note">Interpretation will appear after run.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overlay Chart -->
+  <div class="chart-panel" id="overlay-panel" style="display:none;">
+    <h3>Distribution Overlay — Quantum (green) vs Classical (amber)</h3>
+    <canvas id="overlay-chart"></canvas>
+  </div>
+
+  <!-- Decoherence Panel -->
+  <div class="deco-panel" id="deco-panel" style="display:none;">
+    <h3>⚠ Decoherence — Quantum → Classical Transition</h3>
+    <p>As noise increases, the quantum bimodal distribution collapses toward the classical bell curve.
+       This is decoherence: environmental interference destroys superposition.</p>
+    <div class="deco-selector" id="deco-selector"></div>
+    <canvas id="deco-chart"></canvas>
+  </div>
+
+  <!-- 2-D Heatmap -->
+  <div class="heatmap-panel" id="heatmap-panel" style="display:none;">
+    <h3>
+      2-D Quantum Walk — Probability Heatmap
+      <button class="btn btn-secondary" onclick="run2DWalk()">Regenerate 2-D</button>
+    </h3>
+    <div class="heatmap-canvas-wrap">
+      <canvas id="heatmap-canvas" width="400" height="400"></canvas>
+    </div>
+  </div>
+
+  <!-- Spread vs Steps -->
+  <div class="spread-panel" id="spread-panel" style="display:none;">
+    <h3>
+      Spread (σ) vs Steps — Quantum O(N) vs Classical O(√N)
+      <button class="btn btn-secondary" onclick="runSpreadSweep()">Recalculate</button>
+    </h3>
+    <canvas id="spread-chart"></canvas>
+  </div>
+
+  <!-- Callout boxes -->
+  <div class="callout-grid">
+    <div class="callout">
+      <div class="callout-icon">🪙</div>
+      <h4>Hadamard Coin</h4>
+      <p>A Hadamard gate puts the coin qubit into equal superposition of |0⟩ and |1⟩ — effectively flipping heads and tails simultaneously.</p>
+    </div>
+    <div class="callout">
+      <div class="callout-icon">↔️</div>
+      <h4>Quantum Shift</h4>
+      <p>A controlled-increment and controlled-decrement gate move the position register left AND right in superposition each step.</p>
+    </div>
+    <div class="callout">
+      <div class="callout-icon">📈</div>
+      <h4>Quadratic Speedup</h4>
+      <p>Classical spread ∝ √N. Quantum spread ∝ N. After 20 steps, the quantum walker is ~4.5× wider than classical.</p>
+    </div>
+    <div class="callout">
+      <div class="callout-icon">🔗</div>
+      <h4>Real Applications</h4>
+      <p>Quantum walks power Grover's search algorithm, quantum graph traversal, and quantum simulation of particle diffusion.</p>
+    </div>
+  </div>
+
+  <!-- Log -->
+  <div class="log-panel" id="log-panel">
+    <div class="ll dim">> Quantum Walk Simulator v1.0</div>
+    <div class="ll dim">> Circuit: 1 coin qubit + n position qubits</div>
+    <div class="ll dim">> Awaiting run command…</div>
+  </div>
+
+</div><!-- /.wrapper -->
+
+<script>
+// ── Chart instances ──────────────────────────────────────────────
+let overlayChart = null;
+let decoChart    = null;
+let spreadChart  = null;
+let decoData     = null;
+let activeDecoIdx = 0;
+const API_BASE = window.location.port === '5001' ? '' : 'http://localhost:5001';
+
+function buildApiUrl(path, params = {}) {
+  const qs = new URLSearchParams(params).toString();
+  return `${API_BASE}${path}${qs ? `?${qs}` : ''}`;
+}
+
+async function apiGet(path, params = {}) {
+  const resp = await fetch(buildApiUrl(path, params));
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    throw new Error(`Non-JSON response from ${path}`);
+  }
+  if (!resp.ok) {
+    throw new Error(data?.error || `HTTP ${resp.status}`);
+  }
+  if (data && data.success === false) {
+    throw new Error(data.error || `Request failed: ${path}`);
+  }
+  return data;
+}
+
+// ── Log ──────────────────────────────────────────────────────────
+const logPanel = document.getElementById('log-panel');
+function log(k, v) {
+  const ts = new Date().toISOString().slice(11, 19);
+  const el = document.createElement('div');
+  el.className = 'll';
+  el.innerHTML = `<span class="ts">[${ts}]</span> <span class="k">${k}</span>: <span class="v">${v}</span>`;
+  logPanel.appendChild(el);
+  logPanel.scrollTop = logPanel.scrollHeight;
+}
+
+// ── Toast ────────────────────────────────────────────────────────
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 4000);
+}
+
+// ── Loading ──────────────────────────────────────────────────────
+function setLoading(on, msg = 'Simulating quantum walk…') {
+  document.getElementById('loading').classList.toggle('active', on);
+  document.getElementById('loading-text').textContent = msg;
+  document.getElementById('run-btn').disabled = on;
+}
+
+// ── Render distribution bars ─────────────────────────────────────
+function renderBars(containerId, dist, colorClass) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+
+  const baseline = document.createElement('div');
+  baseline.className = 'dist-baseline';
+  container.appendChild(baseline);
+
+  if (!dist || Object.keys(dist).length === 0) return;
+
+  const positions = Object.keys(dist).map(Number).sort((a, b) => a - b);
+  const maxProb   = Math.max(...Object.values(dist));
+
+  positions.forEach(pos => {
+    const prob = dist[pos] || 0;
+    const bar  = document.createElement('div');
+    bar.className = `dist-bar ${colorClass}`;
+    bar.style.height = '2px';
+    bar.title = `pos ${pos}: ${(prob * 100).toFixed(2)}%`;
+    container.appendChild(bar);
+    // Animate in
+    requestAnimationFrame(() => {
+      bar.style.height = Math.max(3, (prob / maxProb) * 96) + 'px';
+    });
+  });
+}
+
+// ── Render overlay Chart.js chart ────────────────────────────────
+function renderOverlay(qDist, cDist) {
+  if (overlayChart) { overlayChart.destroy(); overlayChart = null; }
+
+  const qPositions = Object.keys(qDist).map(Number).sort((a,b)=>a-b);
+  const cPositions = Object.keys(cDist).map(Number).sort((a,b)=>a-b);
+  const allPositions = [...new Set([...qPositions, ...cPositions])].sort((a,b)=>a-b);
+
+  const qData = allPositions.map(p => (qDist[p] || 0) * 100);
+  const cData = allPositions.map(p => (cDist[p] || 0) * 100);
+
+  const ctx = document.getElementById('overlay-chart').getContext('2d');
+  overlayChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: allPositions,
+      datasets: [
+        {
+          label: 'Quantum', data: qData,
+          backgroundColor: 'rgba(0,255,136,0.3)', borderColor: '#00ff88',
+          borderWidth: 1.5, borderRadius: 2
+        },
+        {
+          label: 'Classical', data: cData,
+          backgroundColor: 'rgba(255,170,0,0.25)', borderColor: '#ffaa00',
+          borderWidth: 1.5, borderRadius: 2, type: 'line',
+          fill: true, tension: 0.5, pointRadius: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: {
+        legend: { labels: { color: '#3a5068', font: { family: 'Space Mono', size: 10 } } },
+        tooltip: { backgroundColor: '#080d14', borderColor: '#112030', borderWidth: 1 }
+      },
+      scales: {
+        y: {
+          ticks: { color: '#3a5068', font: { family: 'Space Mono', size: 9 }, callback: v => v.toFixed(1)+'%' },
+          grid: { color: '#080d14' }
+        },
+        x: {
+          title: { display: true, text: 'Position', color: '#3a5068', font: { size: 10 } },
+          ticks: { color: '#3a5068', font: { family: 'Space Mono', size: 8 }, maxTicksLimit: 20 },
+          grid: { display: false }
+        }
+      }
+    }
+  });
+}
+
+// ── Render stats row ─────────────────────────────────────────────
+function renderStats(containerId, stats, color) {
+  const el = document.getElementById(containerId);
+  el.innerHTML = `
+    <div class="rs-item"><div class="rs-label">σ (spread)</div><div class="rs-val">${stats.std?.toFixed(3) || '—'}</div></div>
+    <div class="rs-item"><div class="rs-label">Mean</div><div class="rs-val">${stats.mean?.toFixed(3) || '—'}</div></div>
+    <div class="rs-item"><div class="rs-label">Variance</div><div class="rs-val">${stats.variance?.toFixed(3) || '—'}</div></div>
+  `;
+}
+
+function describeRegime(spreadRatio, noise) {
+  if (noise >= 0.12 || spreadRatio <= 1.1) {
+    return 'Decohered regime: quantum behavior is largely suppressed, so spread is near-classical.';
+  }
+  if (spreadRatio >= 1.5 && noise <= 0.04) {
+    return 'Quantum-dominant regime: strong interference widens the distribution well beyond classical.';
+  }
+  return 'Intermediate regime: partial decoherence reduces interference, giving mixed quantum/classical behavior.';
+}
+
+// ── Decoherence chart ─────────────────────────────────────────────
+function renderDecoChart(idx) {
+  if (!decoData) return;
+  activeDecoIdx = idx;
+
+  // Update chip states
+  document.querySelectorAll('.deco-chip').forEach((c, i) => {
+    c.classList.toggle('active', i === idx);
+  });
+
+  const sweep = decoData.sweep[idx];
+  if (!sweep) return;
+
+  const dist  = sweep.distribution;
+  const positions = Object.keys(dist).map(Number).sort((a,b)=>a-b);
+  const values    = positions.map(p => (dist[p] || 0) * 100);
+
+  if (decoChart) { decoChart.destroy(); decoChart = null; }
+  const ctx = document.getElementById('deco-chart').getContext('2d');
+
+  // Colour interpolates red → amber → green based on noise (0=green, high=red)
+  const nl  = sweep.noise;
+  const hue = Math.round(120 - nl * 800); // 120=green, 0=red
+  const col = `hsl(${Math.max(0, hue)}, 90%, 55%)`;
+
+  decoChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: positions,
+      datasets: [{
+        label: `noise=${sweep.noise}`, data: values,
+        backgroundColor: `hsla(${Math.max(0,hue)}, 90%, 55%, 0.3)`,
+        borderColor: col, borderWidth: 1.5, borderRadius: 2
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: {
+        legend: { labels: { color: '#3a5068', font: { family: 'Space Mono', size: 10 } } },
+        tooltip: { backgroundColor: '#080d14', borderColor: '#112030', borderWidth: 1 }
+      },
+      scales: {
+        y: {
+          ticks: { color: '#3a5068', font: { size: 9 }, callback: v => v.toFixed(1)+'%' },
+          grid: { color: '#080d14' }
+        },
+        x: {
+          title: { display: true, text: 'Position', color: '#3a5068', font: { size: 10 } },
+          ticks: { color: '#3a5068', font: { size: 8 }, maxTicksLimit: 16 },
+          grid: { display: false }
+        }
+      }
+    }
+  });
+}
+
+// ── 2-D Heatmap ──────────────────────────────────────────────────
+async function run2DWalk() {
+  const steps = parseInt(document.getElementById('steps-slider').value);
+  setLoading(true, 'Simulating 2-D quantum walk…');
+  try {
+    const data = await apiGet('/api/walk/2d', { steps: Math.min(steps, 10), shots: 1024 });
+    render2DHeatmap(data.cells);
+    document.getElementById('heatmap-panel').style.display = 'block';
+    log('2D_WALK', `${data.cells.length} cells, steps=${data.steps}, time=${data.generation_time_s}s`);
+  } catch(e) {
+    toast('2-D walk error: ' + e.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+function render2DHeatmap(cells) {
+  const canvas = document.getElementById('heatmap-canvas');
+  const ctx    = canvas.getContext('2d');
+
+  if (!cells || cells.length === 0) return;
+
+  const xs = cells.map(c => c.x);
+  const ys = cells.map(c => c.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const maxProb = Math.max(...cells.map(c => c.prob));
+
+  const W = canvas.width, H = canvas.height;
+  const rangeX = maxX - minX || 1;
+  const rangeY = maxY - minY || 1;
+  const cellW  = W / (rangeX + 1);
+  const cellH  = H / (rangeY + 1);
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#080d14';
+  ctx.fillRect(0, 0, W, H);
+
+  cells.forEach(cell => {
+    const cx  = ((cell.x - minX) / rangeX) * (W - cellW);
+    const cy  = ((cell.y - minY) / rangeY) * (H - cellH);
+    const intensity = cell.prob / maxProb;
+
+    // Colour: dark navy → bright green
+    const r = Math.round(0   + intensity * 0);
+    const g = Math.round(20  + intensity * 235);
+    const b = Math.round(30  + intensity * 100);
+    const a = 0.1 + intensity * 0.9;
+
+    ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+    ctx.fillRect(cx, cy, cellW - 1, cellH - 1);
+  });
+}
+
+// ── Spread vs Steps Chart ─────────────────────────────────────────
+async function runSpreadSweep() {
+  setLoading(true, 'Computing spread vs steps…');
+  try {
+    const data = await apiGet('/api/walk/steps-sweep', { shots: 1024 });
+    renderSpreadChart(data.steps, data.quantum_spread, data.classical_spread);
+    document.getElementById('spread-panel').style.display = 'block';
+    log('SWEEP', `time=${data.generation_time_s}s`);
+  } catch(e) {
+    toast('Sweep error: ' + e.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+function renderSpreadChart(steps, qSpreads, cSpreads) {
+  if (spreadChart) { spreadChart.destroy(); spreadChart = null; }
+  const ctx = document.getElementById('spread-chart').getContext('2d');
+  spreadChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: steps,
+      datasets: [
+        {
+          label: '⚛ Quantum σ', data: qSpreads,
+          borderColor: '#00ff88', backgroundColor: 'rgba(0,255,136,0.06)',
+          borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: '#00ff88', tension: 0.4, fill: true
+        },
+        {
+          label: '⚙ Classical σ', data: cSpreads,
+          borderColor: '#ffaa00', backgroundColor: 'rgba(255,170,0,0.06)',
+          borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: '#ffaa00', tension: 0.4, fill: true
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: {
+        legend: { labels: { color: '#3a5068', font: { family: 'Space Mono', size: 10 } } },
+        tooltip: { backgroundColor: '#080d14', borderColor: '#112030', borderWidth: 1 }
+      },
+      scales: {
+        y: {
+          title: { display: true, text: 'Spread (σ)', color: '#3a5068', font: { size: 10 } },
+          ticks: { color: '#3a5068', font: { size: 9 } }, grid: { color: '#080d14' }
+        },
+        x: {
+          title: { display: true, text: 'Steps (N)', color: '#3a5068', font: { size: 10 } },
+          ticks: { color: '#3a5068', font: { size: 9 } }, grid: { display: false }
+        }
+      }
+    }
+  });
+}
+
+// ── Main Run Walk ─────────────────────────────────────────────────
+async function runWalk() {
+  const steps = parseInt(document.getElementById('steps-slider').value);
+  const shots = parseInt(document.getElementById('shots-slider').value);
+  const noise = parseFloat(document.getElementById('noise-slider').value);
+
+  setLoading(true, 'Collapsing quantum superposition…');
+  log('RUN', `steps=${steps} shots=${shots} noise=${noise.toFixed(2)}`);
+
+  try {
+    // 1-D walk
+    const d1 = await apiGet('/api/walk/1d', { steps, shots, noise });
+
+    // Render bars
+    renderBars('q-bars', d1.quantum.distribution, 'q-bar');
+    renderBars('c-bars', d1.classical.distribution, 'c-bar');
+    renderStats('q-stats', d1.quantum.stats, '--green');
+    renderStats('c-stats', d1.classical.stats, '--amber');
+
+    // Spread ratio banner
+    const banner = document.getElementById('ratio-banner');
+    banner.style.display = 'flex';
+    document.getElementById('ratio-val').textContent = d1.spread_ratio + 'x';
+    document.getElementById('ratio-times').textContent = d1.spread_ratio;
+    document.getElementById('ratio-steps').textContent = steps;
+    document.getElementById('ratio-note').textContent = describeRegime(d1.spread_ratio, noise);
+
+    // Overlay chart
+    document.getElementById('overlay-panel').style.display = 'block';
+    renderOverlay(d1.quantum.distribution, d1.classical.distribution);
+
+    log('QUANTUM_σ', d1.quantum.stats.std);
+    log('CLASSICAL_σ', d1.classical.stats.std);
+    log('SPREAD_RATIO', d1.spread_ratio + 'x');
+    log('TIME', d1.generation_time_s + 's');
+
+    // Decoherence sweep (runs in background)
+    setLoading(true, 'Computing decoherence sweep…');
+    const dDeco = await apiGet('/api/walk/decoherence', {
+      steps: Math.min(steps, 10),
+      shots: Math.min(shots, 1024),
+    });
+    if (dDeco.success) {
+      decoData = dDeco;
+      const panel = document.getElementById('deco-panel');
+      panel.style.display = 'block';
+
+      // Build chips
+      const sel = document.getElementById('deco-selector');
+      sel.innerHTML = '';
+      dDeco.sweep.forEach((s, i) => {
+        const chip = document.createElement('button');
+        chip.className = 'deco-chip' + (i === 0 ? ' active' : '');
+        chip.textContent = `noise = ${s.noise}`;
+        chip.onclick = () => renderDecoChart(i);
+        sel.appendChild(chip);
+      });
+      renderDecoChart(0);
+      log('DECO_SWEEP', `${dDeco.sweep.length} noise levels computed`);
+    }
+
+    // 2-D walk
+    setLoading(true, 'Simulating 2-D walk…');
+    await run2DWalk();
+
+    // Spread sweep
+    setLoading(true, 'Computing σ vs steps…');
+    await runSpreadSweep();
+
+  } catch(e) {
+    toast('Error: ' + e.message + ' — is backend running on :5001?');
+    log('ERROR', e.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── Health check ──────────────────────────────────────────────────
+window.addEventListener('load', async () => {
+  try {
+    const d = await apiGet('/api/health');
+    if (d.status === 'ok') {
+      document.getElementById('status-dot').className = 'dot online';
+      document.getElementById('status-label').textContent = 'backend connected · qasm_simulator';
+      log('BACKEND', '✓ connected');
+    }
+  } catch {
+    document.getElementById('status-label').textContent = 'backend offline — start app.py first';
+    log('BACKEND', '✗ not reachable — run: python app.py');
+  }
+});
+</script>
+</body>
+</html>
